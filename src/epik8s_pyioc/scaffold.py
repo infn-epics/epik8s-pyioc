@@ -43,7 +43,7 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
-PYIOC_VERSION = "0.3.0"
+PYIOC_VERSION = "0.3.1"
 PYIOC_REQUIREMENT = (f"epik8s-pyioc @ https://github.com/infn-epics/epik8s-pyioc/archive/refs/tags/"
                      f"v{PYIOC_VERSION}.tar.gz")
 # the first iocmng with the driver source, its hooks and the asyncio dispatcher

@@ -69,6 +69,20 @@ def run(instance):                 # epik8s_pyioc.Instance, already validated
     return 0                       # exit status
 ```
 
+## The PV list
+
+Like ibek IOCs (`dbl("*") > {{config_dir}}/pvlist.txt`), every IOC that runs on
+pythonSoftIOC writes its PV names to **`<config_dir>/pvlist.txt`** once `iocInit` returns:
+with the beamline's NFS `config` mount that is `/nfs/config/<iocname>/pvlist.txt`, where the
+channelfinder feeder reads it. `pyioc-run` does it by wrapping `softioc.iocInit`, so the IOC
+needs no code; records made with `builder.*` and with `builder.records.*` are listed.
+
+- `pvlist: <path>` (top-level key of the IOC entry) writes it there instead, `pvlist: false`
+  writes nothing; `$PYIOC_PVLIST` does the same when the entry has no `pvlist` key.
+- Without `config_dir` (a run outside ioc-chart) no list is written.
+- The file is replaced atomically; a failure to write is a warning, never a stop.
+- IOCs that do not use pythonSoftIOC can call `epik8s_pyioc.pvlist.dump(path, names)`.
+
 ## The chart's requirements
 
 - ioc-chart from `dfe4b80` on: with an NFS `config` mount, older charts fail to start an IOC

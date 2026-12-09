@@ -23,7 +23,7 @@ RESERVED_KEYS = frozenset({
     "hostNetwork", "staticIP", "staticIp", "service", "ingress", "enable_ingress", "pva",
     "autosync", "charturl", "targetRevision", "beamline", "epicsConfiguration", "usegateway",
     "config_dir", "data_dir", "autosave_dir", "ioctop", "iocConfig", "iocFolder", "zones",
-    "asset", "opi", "carepeater", "nocheckconn", "python_env", "dataVolume",
+    "asset", "opi", "carepeater", "nocheckconn", "python_env", "dataVolume", "pvlist",
 })
 # keys every ``devices`` entry may carry besides the declared device parameters
 DEVICE_BUILTIN_KEYS = frozenset({"name", "prefix", "disable", "nocheckconn"})

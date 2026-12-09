@@ -15,6 +15,7 @@ from pathlib import Path
 import sys
 from typing import Any, Callable
 
+from . import pvlist
 from .instance import Instance, InstanceError, load_instance, resolve_instance
 from .spec import Spec, SpecError, load_spec, parse_spec
 
@@ -123,6 +124,8 @@ def main_run(argv: list[str] | None = None) -> int:
         print(json.dumps(instance.summary(), indent=2, default=str))
         return 0
     prepare_environment()
+    # before the entrypoint module is imported, so `from softioc.softioc import iocInit` is covered too
+    pvlist.install_softioc_hook(pvlist.pvlist_path(instance.raw))
     try:
         entrypoint = load_entrypoint(spec)
     except SpecError as exc:

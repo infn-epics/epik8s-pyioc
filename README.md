@@ -54,7 +54,7 @@ engineer serves them through `ioc_guide`.
 ## Quick start
 
 ```sh
-pip install "epik8s-pyioc @ https://github.com/infn-epics/epik8s-pyioc/archive/refs/tags/v0.3.0.tar.gz"
+pip install "epik8s-pyioc @ https://github.com/infn-epics/epik8s-pyioc/archive/refs/tags/v0.3.1.tar.gz"
 pyioc init mydev            # or: pyioc init mydev --from description.yaml, pyioc init mybox --box
 cd mydev && pip install -e '.[test]' && pytest
 ```
