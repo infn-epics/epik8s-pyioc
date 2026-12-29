@@ -51,10 +51,33 @@ epicsConfiguration:
 The same documents ship with the package (`epik8s_pyioc.guide.guide()`), and ARGUS's IOC
 engineer serves them through `ioc_guide`.
 
+## The workshop
+
+`python -m epik8s_pyioc.workshop` is a small service for programs that draft soft IOCs, such as the EPIK8s Dashboard. It
+checks a description, returns the project generated from it, and runs the IOC with its tests on simulated inputs.
+
+```bash
+docker build -f Dockerfile.workshop -t pyioc-workshop .
+docker run --rm -p 127.0.0.1:8791:8791 -e WORKSHOP_KEY=<at least 16 characters> \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges pyioc-workshop
+```
+
+| Request | Answer |
+| --- | --- |
+| `GET /guide` | [How to write a description](src/epik8s_pyioc/docs/description.md), for people and language models |
+| `POST /check` `{description}` or `{config, name}` | Errors, or the generated files. `config` is the `config.yaml` of an existing box |
+| `POST /bench` `{description}` or `{config, name}` | Runs it: one JSON message per line with its PVs, log lines and test results |
+| `POST /act` `{bench, do, name, value}` | `set` an input, `test`, or `stop` |
+
+Every request but `/healthz` needs the key in `X-Workshop-Key`. A description holds no program: expressions are the small
+language of iocmng, and a device runs with its simulated driver. The IOC sees only a private Channel Access server on
+localhost. Run it all the same where it cannot reach the control network. `WORKSHOP_BENCHES` limits how many run at a
+time and `WORKSHOP_MINUTES` how long.
+
 ## Quick start
 
 ```sh
-pip install "epik8s-pyioc @ https://github.com/infn-epics/epik8s-pyioc/archive/refs/tags/v0.3.1.tar.gz"
+pip install "epik8s-pyioc @ https://github.com/infn-epics/epik8s-pyioc/archive/refs/tags/v0.4.0.tar.gz"
 pyioc init mydev            # or: pyioc init mydev --from description.yaml, pyioc init mybox --box
 cd mydev && pip install -e '.[test]' && pytest
 ```

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from importlib import resources
 
-ORDER = ("howto", "specification", "runtime", "pitfalls", "tools")
+ORDER = ("howto", "description", "specification", "runtime", "pitfalls", "tools")
 
 
 def guide() -> dict[str, str]:

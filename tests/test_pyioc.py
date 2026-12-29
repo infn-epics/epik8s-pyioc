@@ -213,9 +213,11 @@ def test_render_a_box():
     files = project["files"]
     assert set(files) == {"README.md", "config.yaml", "start.sh.j2", "tests/test_box.py"}
     config = yaml.safe_load(files["config.yaml"])
-    assert config["parameters"] == {"mode": "reactive", "interval": 1.0, "ratio": 3.0}
+    assert config["parameters"] == {"mode": "continuous", "interval": 1.0, "ratio": 3.0}
     p1 = config["arguments"]["inputs"]["P1"]
-    assert p1["link"] == "SPARC:VAC:GAUGE01:Pressure" and p1["trigger"] is True   # reactive: links trigger
+    assert p1["link"] == "SPARC:VAC:GAUGE01:Pressure" and "trigger" not in p1
+    reactive = yaml.safe_load(render_project({**EXAMPLE_BOX, "mode": "reactive"})["files"]["config.yaml"])
+    assert reactive["arguments"]["inputs"]["P1"]["trigger"] is True               # links trigger
     assert config["arguments"]["outputs"]["Leak"]["latch"] is True
     assert "iocmng.declarative" in files["start.sh.j2"] and "{{iocprefix}}" in files["start.sh.j2"]
     assert "softiocs:" in files["README.md"]
@@ -260,7 +262,7 @@ def test_scaffold_a_box(tmp_path, capsys):
       "rules": [{"id": "R", "condition": "X > 1", "outputs": {"A": 0}}]}, "X is a expr PV"),
     ({"rules": [{"id": "R", "condition": "Pressure > 1"}]}, "sets outputs"),
     ({"rules": [{"id": "R", "condition": "Pressure > 1", "outputs": {"Pressure": 0}}]}, "soft PV or a driver"),
-    ({"rules": [{"id": "R", "condition": "Pressure > 1", "actuators": {"Unit": 0}}]}, "must be a link PV"),
+    ({"rules": [{"id": "R", "condition": "Pressure > 1", "actuators": {"Unit": 0}}]}, "must be a link or target PV"),
     ({"rules": [{"id": "R", "condition": "Pressure >", "outputs": {"Unit": 0}}]}, "not an expression"),
     ({"rules": [{"id": "R", "condition": "1", "tolerance": -1, "outputs": {"Unit": 0}}]}, "tolerance"),
     ({"rules": [{"id": "R", "condition": "1", "outputs": {"Unit": 0}}] * 2}, "duplicate id"),

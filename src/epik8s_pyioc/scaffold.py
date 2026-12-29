@@ -34,6 +34,8 @@ Description (YAML or a dict)::
       - {name: Leak, type: bool, source: soft, choices: [OK, LEAK], latch: true, alarm_on: MAJOR}
     rules:
       - {id: LEAK, condition: "Pressure > 3 * Upstream", tolerance: 10, outputs: {Leak: 1}}
+    tests:                            # scenarios, run by the generated tests and by the workshop
+      - {name: leak, set: {Pressure: 4, Upstream: 1}, expect: {Leak: LEAK}, within: 20}
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
-PYIOC_VERSION = "0.3.1"
+PYIOC_VERSION = "0.4.0"
 PYIOC_REQUIREMENT = (f"epik8s-pyioc @ https://github.com/infn-epics/epik8s-pyioc/archive/refs/tags/"
                      f"v{PYIOC_VERSION}.tar.gz")
 # the first iocmng with the driver source, its hooks and the asyncio dispatcher
@@ -54,9 +56,10 @@ BASE_IMAGE = f"ghcr.io/infn-epics/epik8s-softioc-mng:{IOCMNG_VERSION}"
 
 PV_TYPES = ("float", "int", "bool", "enum", "string", "waveform")
 ACCESS = ("ro", "rw", "cmd")
-SOURCES = ("driver", "soft", "link", "expr")
+SOURCES = ("driver", "soft", "link", "expr", "target")
 LINK_MODES = ("monitor", "poll")
 MODES = ("continuous", "reactive")
+LATCH_DIRS = ("rise", "fall", "any")
 TRANSPORTS = ("tcp", "none")
 # the standard PVs of every epik8s-pyioc device
 DEVICE_PVS = {"Connected", "LastError", "LastErrorLong"}
@@ -68,6 +71,7 @@ FUNCTIONS = {"abs", "round", "sqrt", "log", "exp", "pow", "floor", "ceil", "clam
              "median", "rms", "min", "max", "any_of", "all_of", "count_true", "length", "sum_of", "diff", "last",
              "moving_avg", "derivative"}
 EPICS_STRING = 39
+MAX_TESTS = 40
 EXAMPLE = {
     "name": "tpg366", "description": "Pfeiffer TPG366 gauge controller", "devgroup": "vac",
     "transport": "tcp", "default_port": 8000,
@@ -129,7 +133,13 @@ def _source(raw: Any, where: str, errors: list[str]) -> dict:
             return out
         if "expr" in raw and keys == {"expr"}:
             return {"kind": "expr", "expr": str(raw["expr"] or "")}
-    errors.append(f"{where}: source is driver, soft, {{link: <PV>, mode: monitor|poll}} or {{expr: \"...\"}}")
+        if "target" in raw and keys == {"target"}:
+            target = str(raw["target"] or "")
+            if not _LINK.fullmatch(target):
+                errors.append(f"{where}: target {target!r} is not a PV name")
+            return {"kind": "target", "link": target}
+    errors.append(f"{where}: source is driver, soft, {{link: <PV>, mode: monitor|poll}}, {{expr: \"...\"}} "
+                  f"or {{target: <PV>}}")
     return {"kind": "soft"}
 
 
@@ -151,7 +161,7 @@ def _parse_pv(i: int, raw: Any, errors: list[str]) -> dict | None:
         errors.append(f"{where}: a mapping")
         return None
     unknown = set(raw) - {"name", "type", "access", "unit", "precision", "choices", "length", "limits",
-                          "description", "default", "source", "buffer_size", "latch", "alarm_on", "trigger"}
+                          "description", "default", "source", "buffer_size", "latch", "latch_dir", "alarm_on", "trigger"}
     if unknown:
         errors.append(f"{where}: unknown field(s) {', '.join(sorted(unknown))}")
     name = str(raw.get("name") or "")
@@ -168,7 +178,7 @@ def _parse_pv(i: int, raw: Any, errors: list[str]) -> dict | None:
         errors.append(f"{where}: access one of {', '.join(ACCESS)} (cmd = a write-only action)")
     if access == "cmd" and source["kind"] != "driver":
         errors.append(f"{where}: a cmd PV sends a command to the device: it needs source: driver")
-    if access == "rw" and source["kind"] in ("link", "expr"):
+    if access == "rw" and source["kind"] in ("link", "expr", "target"):
         errors.append(f"{where}: a {source['kind']} PV is read only (rules write linked PVs with actuators)")
     choices = [str(c) for c in raw.get("choices") or []]
     if kind == "bool":
@@ -214,13 +224,16 @@ def _parse_pv(i: int, raw: Any, errors: list[str]) -> dict | None:
         errors.append(f"{where}: alarm_on is MAJOR or MINOR")
     if raw.get("latch") and (kind != "bool" or source["kind"] != "soft"):
         errors.append(f"{where}: latch holds a soft bool set by a rule until CLEAR/RESET")
+    latch_dir = str(raw.get("latch_dir") or "rise")
+    if latch_dir not in LATCH_DIRS:
+        errors.append(f"{where}: latch_dir one of {', '.join(LATCH_DIRS)}")
     return {
         "name": name, "type": kind, "access": access, "source": source,
         "unit": str(raw.get("unit") or ""), "precision": raw.get("precision"),
         "choices": choices if kind in ("bool", "enum") else [],
         "length": length if kind == "waveform" else None, "limits": limits,
         "description": str(raw.get("description") or ""), "default": raw.get("default"),
-        "buffer_size": buffer_size, "latch": bool(raw.get("latch")), "alarm_on": alarm_on,
+        "buffer_size": buffer_size, "latch": bool(raw.get("latch")), "latch_dir": latch_dir, "alarm_on": alarm_on,
         "trigger": None if raw.get("trigger") is None else bool(raw.get("trigger")),
     }
 
@@ -294,10 +307,10 @@ def _check_logic(d: dict, rules_raw: Any, defaults_raw: Any, errors: list[str]) 
                 errors.append(f"{where}: output {name} must be a soft PV or a driver setting (access: rw)")
         for name in actuators:
             p = pvs.get(name)
-            if p is None or p["source"]["kind"] != "link":
-                errors.append(f"{where}: actuator {name} must be a link PV (its linked PV is written)")
+            if p is None or p["source"]["kind"] not in ("link", "target"):
+                errors.append(f"{where}: actuator {name} must be a link or target PV (its linked PV is written)")
         message_pv = raw.get("message_pv")
-        if message_pv and (message_pv not in pvs or pvs[message_pv]["type"] != "string"
+        if message_pv and message_pv != "MESSAGE" and (message_pv not in pvs or pvs[message_pv]["type"] != "string"
                            or pvs[message_pv]["source"]["kind"] != "soft"):
             errors.append(f"{where}: message_pv {message_pv} must be a soft string PV")
         rule = {"id": rule_id, "condition": condition}
@@ -322,6 +335,60 @@ def _check_logic(d: dict, rules_raw: Any, defaults_raw: Any, errors: list[str]) 
     return rules, dict(rule_defaults)
 
 
+def _check_tests(d: dict, raw_tests: Any, errors: list[str]) -> list:
+    """Scenarios: values set on linked PVs, simulated readings and settings, and what must follow."""
+    if raw_tests is None:
+        return []
+    if not isinstance(raw_tests, list) or len(raw_tests) > MAX_TESTS:
+        errors.append(f"tests: a list of at most {MAX_TESTS} {{name, set, expect, within, hold}}")
+        return []
+    pvs = {p["name"]: p for p in d["pvs"]}
+    longest = max([r.get("tolerance", 0) for r in d["rules"]] or [0])
+    tests = []
+    for i, raw in enumerate(raw_tests):
+        if not isinstance(raw, Mapping):
+            errors.append(f"tests[{i}]: a mapping")
+            continue
+        name = " ".join(str(raw.get("name") or f"test {i + 1}").split())[:120]
+        where = f"tests[{i}] {name}"
+        unknown = set(raw) - {"name", "set", "expect", "within", "hold"}
+        if unknown:
+            errors.append(f"{where}: unknown field(s) {', '.join(sorted(unknown))}")
+        values, expect = raw.get("set") or {}, raw.get("expect") or {}
+        if not isinstance(values, Mapping) or not isinstance(expect, Mapping) or not expect:
+            errors.append(f"{where}: set and expect map PV names to values; expect is required")
+            continue
+        for key in values:
+            p = pvs.get(key)
+            if p is None:
+                errors.append(f"{where}: set {key}: not a PV")
+            elif p["source"]["kind"] in ("expr", "target") or (p["source"]["kind"] == "soft" and p["access"] != "rw"):
+                errors.append(f"{where}: set {key}: it is computed; set the linked PVs, readings or settings behind it")
+            elif p["type"] == "waveform":
+                errors.append(f"{where}: set {key}: a waveform cannot be set")
+        for key in expect:
+            if key not in pvs or pvs[key]["type"] == "waveform" or pvs[key]["access"] == "cmd":
+                errors.append(f"{where}: expect {key}: not a PV that can be compared")
+        for key, value in [*values.items(), *expect.items()]:
+            p = pvs.get(key)
+            if not isinstance(value, (int, float, str, bool)):
+                errors.append(f"{where}: {key}: a number, a string or a bool")
+            elif p and p["choices"] and isinstance(value, str) and value not in p["choices"]:
+                errors.append(f"{where}: {key}: {value!r} is not one of {', '.join(p['choices'])}")
+        try:
+            within, hold = float(raw.get("within") or longest + 10), float(raw.get("hold") or 0)
+            if not (0 < within <= 600 and 0 <= hold <= 600):
+                raise ValueError
+        except (TypeError, ValueError):
+            errors.append(f"{where}: within and hold are seconds, at most 600")
+            continue
+        # YAML true/false become the state index, as EPICS clients write them
+        plain = {k: int(v) if isinstance(v, bool) else v for k, v in values.items()}
+        tests.append({"name": name, "set": plain, "within": within, "hold": hold,
+                      "expect": {k: int(v) if isinstance(v, bool) else v for k, v in expect.items()}})
+    return tests
+
+
 def normalize(description: Mapping[str, Any] | str) -> dict:
     """Validate a description and fill in the defaults."""
     import yaml
@@ -336,7 +403,7 @@ def normalize(description: Mapping[str, Any] | str) -> dict:
     errors: list[str] = []
     known = {"name", "package", "description", "devgroup", "image", "version", "transport", "default_port",
              "multiple", "parameters", "device_parameters", "pvs", "protocols", "rules", "rule_defaults",
-             "mode", "interval", "python"}
+             "mode", "interval", "python", "tests"}
     for key in sorted(set(description) - known):
         errors.append(f"{key}: unknown field (known: {', '.join(sorted(known))})")
     name = str(description.get("name") or "")
@@ -383,7 +450,9 @@ def normalize(description: Mapping[str, Any] | str) -> dict:
     if not isinstance(protocols, list) or not protocols or not set(protocols) <= {"ca", "pva"}:
         errors.append("protocols: a list of ca, pva (pythonSoftIOC serves both)")
         protocols = ["ca", "pva"]
-    mode = str(description.get("mode") or ("continuous" if kind == "device" else "reactive"))
+    # iocmng 2.8.1: a reactive task does nothing with what its inputs hold when it starts, until one of them changes.
+    # An interlock must not wait for that.
+    mode = str(description.get("mode") or "continuous")
     if mode not in MODES:
         errors.append(f"mode: one of {', '.join(MODES)}")
     try:
@@ -454,6 +523,7 @@ def normalize(description: Mapping[str, Any] | str) -> dict:
         errors.append("python: a device IOC always has its Python class (ioc.py)")
     d["rules"], d["rule_defaults"] = _check_logic(d, description.get("rules"), description.get("rule_defaults"),
                                                   errors)
+    d["tests"] = _check_tests(d, description.get("tests"), errors)
     if errors:
         raise ScaffoldError(errors)
     return d
@@ -479,6 +549,8 @@ def _iocmng_pv(p: dict) -> dict:
         out["link_mode"] = source["mode"]
         if "poll_rate" in source:
             out["poll_rate"] = source["poll_rate"]
+    elif source["kind"] == "target":
+        out["link"] = source["link"]
     default = p["default"]
     if p["type"] in ("float", "int"):
         out["value"] = (float if p["type"] == "float" else int)(default or 0)
@@ -504,6 +576,8 @@ def _iocmng_pv(p: dict) -> dict:
             out[key] = p[key]
     if p["latch"]:
         out["latch"] = True
+        if p["latch_dir"] != "rise":
+            out["latch_dir"] = p["latch_dir"]
     if p["trigger"]:
         out["trigger"] = True
     return out
@@ -550,6 +624,7 @@ def _pv_rows(d: dict) -> str:
     def where(p):
         s = p["source"]
         return {"driver": "device", "soft": "soft", "link": f"link `{s.get('link')}`",
+                "target": f"writes `{s.get('link')}`",
                 "expr": f"`{s.get('expr')}`"}[s["kind"]]
     return "\n".join(
         f"| `{p['name']}` | {p['type']}{' [' + str(p['length']) + ']' if p['length'] else ''} | "
@@ -916,6 +991,12 @@ def _wait(predicate, timeout=10.0):
     return predicate()
 
 
+# libca starts a caRepeater when nothing holds its port: the tests need none
+_REPEATER = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+_REPEATER.bind(("0.0.0.0", 0))
+os.environ["EPICS_CA_REPEATER_PORT"] = str(_REPEATER.getsockname()[1])
+
+
 def _server_env(port: int, **extra) -> dict:
     """A private Channel Access / PV Access server on localhost: tests never see the beamline."""
     return dict(os.environ, EPICS_CA_SERVER_PORT=str(port), EPICS_CAS_INTF_ADDR_LIST="127.0.0.1",
@@ -923,6 +1004,49 @@ def _server_env(port: int, **extra) -> dict:
                 EPICS_PVAS_SERVER_PORT=str(_free_port()), EPICS_PVAS_BROADCAST_PORT=str(_free_port()),
                 EPICS_PVA_AUTO_ADDR_LIST="NO", **extra)
 '''
+
+
+_SCENARIO_TEST = '''
+
+def _same(name, value) -> bool:
+    got = get({read}, as_string=isinstance(value, str))
+    return got == value if isinstance(value, str) else got is not None and abs(got - value) <= 1e-6 * max(1, abs(value))
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=[s["name"] for s in SCENARIOS])
+def test_scenario(scenario):
+    _start_values()
+    for name, value in scenario["set"].items():
+        _set(name, value)
+    # A rule sets its outputs one after the other: what counts is what still holds a second later.
+    end, since = time.monotonic() + scenario["within"], None
+    while since is None or time.monotonic() - since < 1:
+        wrong = [f"{{n}} is not {{v!r}}" for n, v in scenario["expect"].items() if not _same(n, v)]
+        since = None if wrong else since or time.monotonic()
+        assert not wrong or time.monotonic() < end, "; ".join(wrong)
+        time.sleep(0.05)
+    end = time.monotonic() + scenario["hold"]
+    while time.monotonic() < end:
+        for name, value in scenario["expect"].items():
+            assert _same(name, value), f"{{name}} did not stay {{value!r}}"
+        time.sleep(0.1)
+'''
+
+
+def _start_value(p: dict):
+    """What a linked PV or a reading holds before a scenario."""
+    default = p["default"]
+    if p["type"] in ("bool", "enum"):
+        if isinstance(default, str) and default in p["choices"]:
+            return p["choices"].index(default)
+        return int(default or 0)
+    if p["type"] == "string":
+        return str(default or "")
+    return (int if p["type"] == "int" else float)(default or 0)
+
+
+def _literal(rows: list) -> str:
+    return "[\n" + "".join(f"    {row!r},\n" for row in rows) + "]"
 
 
 def _test_value(p: dict):
@@ -953,6 +1077,33 @@ def _test_py(d: dict) -> str:
         if p["access"] == "cmd":
             writes.append(f"    put({p['name']!r}, 1)                 # a command returns to Idle when done\n"
                           f"    assert _wait(lambda: get({p['name']!r}) == 0)")
+    kinds = {p["name"]: "reading" if p["source"]["kind"] == "driver" and p["access"] == "ro" else p["source"]["kind"]
+             for p in d["pvs"]}
+    # the simulator gives the readings; this test serves no other IOC's PVs, so linked ones are left to the workshop
+    scenarios = [t for t in d["tests"] if not any(kinds[n] in ("link", "target") for n in [*t["set"], *t["expect"]])]
+    readings = {p["name"]: _start_value(p) for p in d["pvs"] if kinds[p["name"]] == "reading" and p["type"] != "waveform"}
+    scenario_test = "" if not scenarios else f'''
+
+SCENARIOS = {_literal(scenarios)}
+READINGS = {readings!r}
+_values = {{}}
+
+
+def _set(name, value):
+    if name in READINGS:
+        _values[name] = value
+        simulate.write(VALUES, _values)
+    else:
+        put(name, value)
+
+
+def _start_values():
+    _values.clear()
+    _values.update(READINGS)
+    simulate.write(VALUES, _values)
+    put("RESET", 1)
+    time.sleep(1.0)
+''' + _SCENARIO_TEST.format(read="name")
     return f'''"""The IOC over real Channel Access, on the simulator: start it, read and write its PVs."""
 
 import os
@@ -960,12 +1111,17 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
+
+from epik8s_pyioc import simulate
 {_TEST_HELPERS}
 
 PORT = _free_port()
+# readings of the simulated device, set by the scenarios
+VALUES = Path(tempfile.mkdtemp()) / "values.json"
 # pyepics reads these when it first connects
 os.environ.update(EPICS_CA_ADDR_LIST="127.0.0.1", EPICS_CA_AUTO_ADDR_LIST="NO",
                   EPICS_CA_SERVER_PORT=str(PORT))
@@ -985,7 +1141,8 @@ def put(pv, value):
 
 @pytest.fixture(scope="module", autouse=True)
 def ioc():
-    proc = subprocess.Popen([sys.executable, "-m", "epik8s_pyioc.runner", str(EXAMPLE)], env=_server_env(PORT))
+    proc = subprocess.Popen([sys.executable, "-m", "epik8s_pyioc.simulate", str(EXAMPLE)],
+                            env=_server_env(PORT, PYIOC_SIM_VALUES=str(VALUES)))
     try:
         assert _wait(lambda: get("Connected") == 1, 30), "IOC did not start"
         yield
@@ -1004,7 +1161,7 @@ def test_every_pv_answers():
 def test_writes():
 {chr(10).join(writes) if writes else "    pass"}
     assert get("Connected") == 1
-'''
+{scenario_test}'''
 
 
 def _pyproject(d: dict) -> str:
@@ -1249,7 +1406,9 @@ def _upstream_type(p: dict) -> str:
 def _box_test_py(d: dict) -> str:
     module, cls = _box_module(d)
     links = [p for p in d["pvs"] if p["source"]["kind"] == "link"]
-    upstream = {p["source"]["link"].split(".")[0]: [_upstream_type(p), p["choices"]] for p in links}
+    targets = {p["name"]: p["source"]["link"].split(".")[0] for p in d["pvs"] if p["source"]["kind"] == "target"}
+    upstream = {p["source"]["link"].split(".")[0]: [_upstream_type(p), p["choices"]]
+                for p in d["pvs"] if p["source"]["kind"] in ("link", "target")}
     follow = {p["name"]: [p["source"]["link"].split(".")[0],
                           1 if p["type"] in ("bool", "enum") else _test_value(p)] for p in links}
     cases = []
@@ -1258,6 +1417,27 @@ def _box_test_py(d: dict) -> str:
         inputs = ", ".join(f"{next(p['source']['link'] for p in links if p['name'] == n)!r}: 0"
                            for n in names if any(p["name"] == n for p in links))
         cases.append(f"    # {r['id']!r}: ({{{inputs}}}, {r.get('outputs') or {}!r}),   # {r['condition']}")
+    link_of = {p["name"]: p["source"]["link"].split(".")[0] for p in links}
+    scenario_test = "" if not d["tests"] else f'''
+
+SCENARIOS = {_literal(d["tests"])}
+# PVs of other IOCs: followed, or only written
+LINKS = {({**link_of, **targets})!r}
+START = {({p["name"]: _start_value(p) for p in d["pvs"] if p["name"] in link_of or p["name"] in targets})!r}
+TARGETS = {targets!r}
+
+
+def _set(name, value):
+    put(LINKS.get(name) or P + name, value)
+
+
+def _start_values():
+    for name, value in START.items():
+        _set(name, value)
+    time.sleep(1.0)
+    put(P + "RESET", 1)
+    time.sleep(1.0)
+''' + _SCENARIO_TEST.format(read="TARGETS.get(name) or P + name")
     return f'''"""The box over real Channel Access: a stub IOC serves the linked PVs, the box follows them."""
 
 import json
@@ -1346,7 +1526,7 @@ def test_rule(rule):
         put(link, value)
     for name, value in expected.items():
         assert _wait(lambda: get(P + name) == value, 30), f"{{rule}}: {{name}} != {{value}}"
-'''
+{scenario_test}'''
 
 
 def _box_readme(d: dict) -> str:
