@@ -67,7 +67,7 @@ Functions: `abs`, `round`, `sqrt`, `log`, `exp`, `pow`, `floor`, `ceil`, `clamp`
 `length`, `sum_of`, `diff`, `last`, `moving_avg`, `derivative`. A rule has an `id`, a
 `condition`, an optional `tolerance` (seconds it must hold), `outputs` (soft PVs or driver
 settings to set) and `actuators` (link PVs whose linked PV is written); `rule_defaults` are
-applied before each evaluation. `mode: continuous` (the device default) evaluates every
+applied before each evaluation. `mode: continuous` (the default) evaluates every
 `interval` (1 s); `mode: reactive` on each change. Extra configuration keys go in
 `parameters` (IOC-wide) and `device_parameters` (per device), in the
 [specification](specification.md)'s format.
@@ -166,8 +166,9 @@ rules:
 pyioc init vac-leak --from vac-leak.yaml     # or: pyioc init vac-leak --box (this example)
 ```
 
-A box defaults to `mode: reactive`: its links get `trigger: true`, so a change of a linked PV
-re-evaluates the expressions and rules. The folder holds `config.yaml`, `start.sh.j2` (the
+A box evaluates its expressions and rules every `interval` (1 s). `mode: reactive` evaluates
+them when a linked PV changes instead, and does nothing with a value that is already bad when
+the box starts: do not use it for an interlock. The folder holds `config.yaml`, `start.sh.j2` (the
 `iocmng-run` command ioc-chart renders), a README with the `softiocs:` entry, and
 `tests/test_box.py`, which serves the linked PVs from a stub IOC and checks that the box
 follows them; fill in its `RULE_CASES` to test each rule. `python: true` adds a

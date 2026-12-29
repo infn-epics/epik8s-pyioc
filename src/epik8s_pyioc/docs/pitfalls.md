@@ -74,3 +74,7 @@ condition, or put the threshold in a parameter. `pyioc init` rejects such refere
 In `mode: reactive`, iocmng re-evaluates when a driver value changes, or when a linked PV
 with `trigger: true` changes; a link without it updates its PV and nothing else, so a rule
 over it never fires. `pyioc init` sets `trigger: true` on the links of a reactive box.
+
+Up to iocmng 2.8.1 a reactive task also ignores what its links hold when it starts: a rule whose
+condition is already true then fires only at the next change. An interlock restarted during a
+fault would not act. Use `mode: continuous`, the default, for interlocks.

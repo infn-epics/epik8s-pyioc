@@ -1,0 +1,10 @@
+# The workshop: python -m epik8s_pyioc.workshop on the image that runs the boxes, so that a bench is the real thing.
+FROM ghcr.io/infn-epics/epik8s-softioc-mng:2.8.1
+COPY pyproject.toml README.md /src/
+COPY src /src/src
+RUN pip install --no-cache-dir "/src[test]" && rm -rf /src && useradd --uid 1000 --create-home workshop
+USER 1000
+ENV WORKSHOP_BIND=0.0.0.0 WORKSHOP_PORT=8791 WORKSHOP_DIR=/tmp PYTHONUNBUFFERED=1
+EXPOSE 8791
+HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8791/healthz')"
+ENTRYPOINT ["python", "-m", "epik8s_pyioc.workshop"]
