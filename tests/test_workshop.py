@@ -239,3 +239,49 @@ def test_a_box_acts_on_a_fault_that_was_there_before_it_started(ask):
     assert seen, "it did not trip"
     _, warned = ask("/check", {"description": {**BOX, "mode": "reactive"}})
     assert "already bad" in warned["warnings"][0]
+
+
+SCAN = yaml.safe_load(re.findall(r"```yaml\n(.*?)```", DOC.with_name("procedure.md").read_text(encoding="utf-8"), re.S)[0])
+
+
+def test_check_of_a_procedure(ask):
+    _, scan = ask("/check", {"description": SCAN})
+    assert scan["ok"] and scan["kind"] == "procedure" and scan["entry"]["stop"].endswith("stop.sh")
+    assert yaml.safe_load(scan["files"]["description.yaml"]) == SCAN
+    assert [t.get("auto") for t in scan["tests"][:4]] == [True] * 3 + [None] and any("Current" in x for x in scan["plan"])
+    status, refused = ask("/check", {"config": scan["files"]["config.yaml"], "name": "scan"})
+    assert status == 400 and "description.yaml" in refused["error"]
+    assert "# The description of a procedure" in ask("/guide")[1]["procedure"]
+
+
+@needs_ioc
+def test_a_procedure_on_the_bench(ask):
+    description = {**SCAN, "tests": SCAN["tests"][1:2]}
+    _, stream = ask("/bench", {"description": description}, stream=True)
+    bench, results, seen, refused = json.loads(stream.readline())["id"], [], [], None
+    limit = threading.Timer(120, lambda: ask("/act", {"bench": bench, "do": "stop"}))
+    limit.start()
+    for line in stream:
+        message = json.loads(line)
+        if message["t"] == "ready":
+            ask("/act", {"bench": bench, "do": "set", "name": "Best", "value": 1})
+            ask("/act", {"bench": bench, "do": "test"})
+        elif message["t"] == "refused":
+            refused = message["name"]
+        elif message["t"] == "test" and message["state"] != "running":
+            results.append((message["state"], message["why"]))
+        elif message["t"] == "tested":
+            ask("/act", {"bench": bench, "do": "set", "name": "START", "value": 1})
+            results.append((message["passed"], message["of"]))
+        elif message["t"] == "pv" and message["name"] == "STATE" and len(results) == 5:
+            seen.append(message["text"])
+            if message["text"] == "WAITING":
+                ask("/act", {"bench": bench, "do": "set", "name": "ABORT", "value": 1})
+            if message["text"] == "ABORTED":
+                break
+        elif message["t"] == "end":
+            break
+    limit.cancel()
+    ask("/act", {"bench": bench, "do": "stop"})
+    assert refused == "Best" and results == [("passed", "")] * 4 + [(4, 4)]
+    assert "WAITING" in seen and seen[-1] == "ABORTED"

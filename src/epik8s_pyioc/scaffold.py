@@ -10,6 +10,7 @@ same project.  Every PV declares where its value comes from (``source``); the sh
 * **box** — no driver: logic over PVs that already exist (``link``), derived values (``expr``),
   operator settings and rule outputs (``soft``).  A ``config.yaml`` folder run by ``iocmng-run``
   in the shared epik8s-softioc-mng image, deployed as a ``softiocs:`` entry.
+* **procedure** — ``steps`` with a start and an end, run once for every START: see ``procedures``.
 
 Both run on iocmng (pythonSoftIOC: CA and PVA).  The generated device IOC keeps what earlier
 IOCs learned the hard way, now done by iocmng's driver source: enums handled by index,
@@ -155,7 +156,7 @@ def _expression_names(text: str, where: str, errors: list[str]) -> set[str]:
     return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} - called - {"True", "False", "None"}
 
 
-def _parse_pv(i: int, raw: Any, errors: list[str]) -> dict | None:
+def _parse_pv(i: int, raw: Any, errors: list[str], writable_links: bool = False) -> dict | None:
     where = f"pvs[{i}]"
     if not isinstance(raw, Mapping):
         errors.append(f"{where}: a mapping")
@@ -178,7 +179,7 @@ def _parse_pv(i: int, raw: Any, errors: list[str]) -> dict | None:
         errors.append(f"{where}: access one of {', '.join(ACCESS)} (cmd = a write-only action)")
     if access == "cmd" and source["kind"] != "driver":
         errors.append(f"{where}: a cmd PV sends a command to the device: it needs source: driver")
-    if access == "rw" and source["kind"] in ("link", "expr", "target"):
+    if access == "rw" and source["kind"] in ("link", "expr", "target") and not (writable_links and source["kind"] == "link"):
         errors.append(f"{where}: a {source['kind']} PV is read only (rules write linked PVs with actuators)")
     choices = [str(c) for c in raw.get("choices") or []]
     if kind == "bool":
@@ -400,6 +401,9 @@ def normalize(description: Mapping[str, Any] | str) -> dict:
             raise ScaffoldError([f"not YAML: {exc}"]) from exc
     if not isinstance(description, Mapping):
         raise ScaffoldError(["the description must be a mapping"])
+    if "steps" in description:
+        from .procedures import normalize as procedure
+        return procedure(description)
     errors: list[str] = []
     known = {"name", "package", "description", "devgroup", "image", "version", "transport", "default_port",
              "multiple", "parameters", "device_parameters", "pvs", "protocols", "rules", "rule_defaults",
@@ -1595,8 +1599,12 @@ def _box_files(d: dict) -> dict:
 # --- the project -------------------------------------------------------------------------
 
 def render_project(description: Mapping[str, Any] | str) -> dict:
-    """The project's files as {path: text}, its kind (device or box) and a self-check; raises ScaffoldError."""
+    """The project's files as {path: text}, its kind (device, box or procedure) and a self-check; raises ScaffoldError."""
     d = normalize(description)
+    if d["kind"] == "procedure":
+        from . import procedures
+        files = {**procedures.files(d), "description.yaml": _yaml_dump(dict(description))}
+        return {"kind": d["kind"], "files": files, "description": d, "self_check": procedures.check_files(files)}
     files = _device_files(d) if d["kind"] == "device" else _box_files(d)
     return {"kind": d["kind"], "files": files, "description": d, "self_check": check_project(files, d)}
 

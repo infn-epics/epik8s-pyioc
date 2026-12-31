@@ -27,7 +27,8 @@ import sys
 import threading
 import time
 
-from .. import simulate
+from .. import procedures, simulate
+from ..rig import SHOWN, STATES, Rig
 from ..scaffold import _start_value, _upstream_type
 
 STUB = """
@@ -44,6 +45,7 @@ threading.Event().wait()
 """
 STATUS = ("INIT", "RUN", "PAUSED", "END", "ERROR")
 TASK_PVS = {"STATUS": "ro", "MESSAGE": "ro", "CYCLE_COUNT": "ro", "ENABLE": "rw", "CLEAR": "cmd", "RESET": "cmd"}
+EPICS_BANNER = ("####", "## EPICS", "## Rev", "## Copyright", "iocRun", "Starting iocInit")
 MAX_LOG = 400
 SETTLE = 1.0  # seconds a result must hold to count
 
@@ -93,8 +95,7 @@ class Bench:
     def _relay(self, proc: subprocess.Popen) -> None:
         for line in proc.stdout:
             line = line.rstrip()
-            # the banner of the EPICS base
-            if not line or line.startswith(("####", "## EPICS", "## Rev", "## Copyright", "iocRun", "Starting iocInit")):
+            if not line or line.startswith(EPICS_BANNER):
                 continue
             self.log_lines += 1
             if self.log_lines <= MAX_LOG:
@@ -302,9 +303,86 @@ class Bench:
             threading.Thread(target=run, daemon=True).start()
 
 
+class ProcedureBench(Bench):
+    """A procedure on its rig: the same messages, with START, ABORT and the other controls to set."""
+
+    def start(self) -> None:
+        d = self.d
+        self.rig = Rig(procedures.machine(d), self.folder, on_change=self._told, on_line=self._line)
+        self.prefix, self.links = self.rig.prefix, {}
+        try:
+            self.rig.start()
+        finally:
+            self.procs = self.rig.procs
+        threading.Thread(target=self._until_it_stops, daemon=True).start()
+        self.say(t="ready", prefix=self.prefix, pvs=[*self.by_name, *SHOWN])
+
+    def _line(self, line: str) -> None:
+        self.log_lines += 1
+        if line and not line.startswith(EPICS_BANNER) and self.log_lines <= MAX_LOG:
+            self.say(t="log", line=line[:400])
+
+    def _until_it_stops(self) -> None:
+        self.rig.over.wait()
+        if not self.over.is_set():
+            self.say(t="end", why="The procedure stopped by itself: see its messages")
+            self.over.set()
+
+    def stop(self) -> None:
+        self.over.set()
+        self.rig.stop()
+
+    def _told(self, name: str, value, severity) -> None:
+        if name in ("#", "@"):
+            return
+        if value is None:
+            return self._tell(name, v=None, text="", sev=3, ok=False)
+        p, text = self.by_name.get(name), str(value)
+        if p and p["choices"] and 0 <= value < len(p["choices"]):
+            text = p["choices"][int(value)]
+        elif name in ("STATE", "STATUS"):
+            text = (STATES if name == "STATE" else STATUS)[int(value)]
+        elif isinstance(value, float):
+            text = f"{value:g}"
+            value = value if math.isfinite(value) else None
+        self._tell(name, v=value, text=text, sev=int(severity or 0), ok=True)
+
+    def set(self, name: str, value) -> None:
+        p = self.by_name.get(name)
+        if self.testing:
+            raise ValueError("The tests are running")
+        if isinstance(value, bool):
+            value = int(value)
+        if not isinstance(value, (int, float, str)):
+            raise ValueError(f"{name} cannot be set to {value!r}")
+        if p and p["choices"] and isinstance(value, str):
+            if value not in p["choices"]:
+                raise ValueError(f"{name}: {value!r} is not one of {', '.join(p['choices'])}")
+            value = p["choices"].index(value)
+        elif p is None or p["type"] in ("float", "int"):
+            try:
+                value = float(value) if p and p["type"] == "float" else int(value)
+            except ValueError:
+                raise ValueError(f"{name}: {value!r} is not a number") from None
+        self.rig.set(name, value)
+
+    def test(self) -> None:
+        tests, passed = self.rig.tests(), 0
+        for i, (_, run) in enumerate(tests):
+            self.say(t="test", i=i, state="running")
+            why = run()
+            if self.over.is_set():
+                return
+            passed += not why
+            self.say(t="test", i=i, state="failed" if why else "passed", why=why)
+        self.rig.reset()
+        self.say(t="tested", passed=passed, of=len(tests))
+
+
 def main() -> int:
     folder = Path.cwd()
-    bench = Bench(folder, json.loads((folder / "bench.json").read_text()))
+    d = json.loads((folder / "bench.json").read_text())
+    bench = (ProcedureBench if d["kind"] == "procedure" else Bench)(folder, d)
     try:
         bench.start()
     except Exception as exc:
