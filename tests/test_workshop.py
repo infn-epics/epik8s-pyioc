@@ -246,9 +246,10 @@ SCAN = yaml.safe_load(re.findall(r"```yaml\n(.*?)```", DOC.with_name("procedure.
 
 def test_check_of_a_procedure(ask):
     _, scan = ask("/check", {"description": SCAN})
+    json.dumps(scan, allow_nan=False)       # a browser refuses NaN
     assert scan["ok"] and scan["kind"] == "procedure" and scan["entry"]["stop"].endswith("stop.sh")
     assert yaml.safe_load(scan["files"]["description.yaml"]) == SCAN
-    assert [t.get("auto") for t in scan["tests"][:4]] == [True] * 3 + [None] and any("Current" in x for x in scan["plan"])
+    assert [t.get("auto") for t in scan["tests"][:4]] == [True] * 3 + [None] and [x["id"] for x in scan["plan"] if x["depth"]] == ["move", "settle", "camera", "point"]
     status, refused = ask("/check", {"config": scan["files"]["config.yaml"], "name": "scan"})
     assert status == 400 and "description.yaml" in refused["error"]
     assert "# The description of a procedure" in ask("/guide")[1]["procedure"]

@@ -83,6 +83,8 @@ def test_the_plan_is_told_in_words():
     plan = "\n".join(procedures.in_words(scaffold.normalize(SHUTTER)))
     assert "4. Set **Shutter** (`LAB:SHT01:CMD`) to `Open`" in plan
     assert "first set: Shutter to Closed, Mode to Off" in plan and "(only when `Extra`)" in plan
+    assert "Fails after 1 minute, pauses not counted" in plan
+    assert plan.endswith("Left as last written: Kick")
 
 
 def test_every_written_pv_has_limits_and_an_ending():

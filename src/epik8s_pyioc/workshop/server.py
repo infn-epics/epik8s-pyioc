@@ -104,7 +104,9 @@ def check(body: dict) -> dict:
         spec = parse_spec(yaml.safe_load(project["files"][f"src/{d['package']}/pyioc.yaml"]))
         out["defaults"] = _plain(tools.ioc_defaults(spec))
     elif project["kind"] == "procedure":
-        out["entry"], out["plan"] = procedures.entry(d), procedures.in_words(d)
+        out["entry"], out["plan"] = procedures.entry(d), procedures.plan(d)
+        for p in out["normalized"]["pvs"]:
+            del p["start"]      # NaN for a result: not JSON
         # the bench runs these three before the scenarios
         out["tests"] = [{"name": name, "auto": True} for name in procedures.ALWAYS] + d["tests"]
     else:

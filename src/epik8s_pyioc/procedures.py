@@ -532,17 +532,20 @@ def entry(d: dict) -> dict:
             "description": d["description"]}
 
 
-def in_words(d: dict) -> list[str]:
-    """The steps as a numbered plan, for the person who approves them."""
+def plan(d: dict) -> list[dict]:
+    """What it does, line by line, for the person who approves it: {kind, n, depth, id, text}.
+
+    ``kind`` is guard (all the time), step, or end; ``text`` has PV names in ** and expressions in backquotes.
+    """
     pvs = {p["name"]: p for p in d["pvs"]}
 
     def value(name, to):
         p = pvs[name]
         if p["choices"] and isinstance(to, int):
             return p["choices"][to]
-        return f"{to}{' ' + p['unit'] if p['unit'] else ''}"
+        return f"{to}{' ' + p['unit'] if p['unit'] and not isinstance(to, str) else ''}"
 
-    def tell(steps, number):
+    def tell(steps, number, depth):
         for i, x in enumerate(steps, 1):
             n, do = f"{number}{i}", x["do"]
             until = f", then wait until `{x['until']}`, at most {x['within']} s" if x.get("until") else ""
@@ -557,16 +560,36 @@ def in_words(d: dict) -> list[str]:
                 "ask": lambda: f"Ask the operator, and wait for CONTINUE: {x['message']}",
                 "repeat": lambda: f"Repeat {x['times']} times ({x['as']} = 0, 1, ...):",
             }[do]()
-            yield f"{'   ' * number.count('.')}{n}. {text}" + (f" (only when `{x['when']}`)" if x.get("when") else "")
+            yield {"kind": "step", "n": n, "depth": depth, "id": x["id"], "do": do,
+                   "text": text + (f" (only when `{x['when']}`)" if x.get("when") else "")}
             if do == "repeat":
-                yield from tell(x["steps"], n + ".")
-    lines = [f"Needs all the time: `{g['condition']}`, else it stops: {g['message']}" for g in d["requires"]]
-    lines += tell(d["steps"], "")
-    if d["restore"]:
-        lines.append(f"However it ends, put back: {', '.join(d['restore'])}")
+                yield from tell(x["steps"], n + ".", depth + 1)
+
+    def line(kind, text):
+        return {"kind": kind, "n": "", "depth": 0, "id": "", "do": "", "text": text}
+    lines = [line("guard", f"Needs all the time: `{g['condition']}`, else it stops: {g['message']}") for g in d["requires"]]
+    lines.append(line("guard", f"Fails after {d['max_minutes']:g} minute{'' if d['max_minutes'] == 1 else 's'}, pauses not counted"))
+    lines += tell(d["steps"], "", 0)
     if d["safe"]:
-        lines.append("After a failure or an abort, first set: " + ", ".join(f"{n} to {value(n, v)}" for n, v in d["safe"].items()))
+        lines.append(line("end", "After a failure or an abort, first set: "
+                          + ", ".join(f"{n} to {value(n, v)}" for n, v in d["safe"].items())))
+    if d["restore"]:
+        lines.append(line("end", f"However it ends, put back: {', '.join(d['restore'])}"))
+    left = sorted({x["pv"] for x in _every(d["steps"]) if x["do"] == "set"} - set(d["restore"]))
+    if left:
+        lines.append(line("end", f"Left as last written: {', '.join(left)}"))
     return lines
+
+
+def _every(steps):
+    for x in steps:
+        yield x
+        yield from _every(x.get("steps") or [])
+
+
+def in_words(d: dict) -> list[str]:
+    """The plan as text, numbered."""
+    return [f"{'   ' * x['depth']}{x['n']}. {x['text']}" if x["n"] else x["text"] for x in plan(d)]
 
 
 def _readme(d: dict) -> str:
@@ -593,7 +616,6 @@ def _readme(d: dict) -> str:
 
 {plan}
 
-It takes at most {d['max_minutes']:g} minutes.
 {table("It writes", "PV", "link", "rw")}{table("It reads", "PV", "link", "ro")}{table("Settings", "Type", "soft", "rw")}{table("Results", "Type", "soft", "ro")}
 ## Running it
 
