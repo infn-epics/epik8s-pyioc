@@ -43,6 +43,7 @@ epicsConfiguration:
 | Document | Read it for |
 |---|---|
 | [How to](src/epik8s_pyioc/docs/howto.md) | a new device IOC or box from a description to a beamline: `pyioc init`, the driver, rules, publishing, deploying |
+| [Procedures](src/epik8s_pyioc/docs/procedure.md) | what has a start and an end, such as a scan: its steps, limits, how it leaves the machine, its tests |
 | [Specification](src/epik8s_pyioc/docs/specification.md) | the `pyioc.yaml` format, how an IOC entry is resolved, reserved keys, PV naming for screens |
 | [Runtime contract](src/epik8s_pyioc/docs/runtime.md) | how epik8s-chart and ioc-chart start the IOC, what the image must do, vendor libraries, registries |
 | [Pitfalls](src/epik8s_pyioc/docs/pitfalls.md) | the Phoebus, caproto and iocmng traps found in deployed IOCs, and their fixes |
@@ -64,8 +65,8 @@ docker run --rm -p 127.0.0.1:8791:8791 -e WORKSHOP_KEY=<at least 16 characters> 
 
 | Request | Answer |
 | --- | --- |
-| `GET /guide` | [How to write a description](src/epik8s_pyioc/docs/description.md), for people and language models |
-| `POST /check` `{description}` or `{config, name}` | Errors, or the generated files. `config` is the `config.yaml` of an existing box |
+| `GET /guide` | [How to write a description](src/epik8s_pyioc/docs/description.md), for people and language models, and how to write a [procedure](src/epik8s_pyioc/docs/procedure.md) |
+| `POST /check` `{description}` or `{config, name}` | Errors, or the generated files, and for a procedure its plan in words. `config` is the `config.yaml` of an existing box |
 | `POST /bench` `{description}` or `{config, name}` | Runs it: one JSON message per line with its PVs, log lines and test results |
 | `POST /act` `{bench, do, name, value}` | `set` an input, `test`, or `stop` |
 
@@ -77,7 +78,7 @@ time and `WORKSHOP_MINUTES` how long.
 ## Quick start
 
 ```sh
-pip install "epik8s-pyioc @ https://github.com/infn-epics/epik8s-pyioc/archive/refs/tags/v0.4.0.tar.gz"
+pip install "epik8s-pyioc @ https://github.com/infn-epics/epik8s-pyioc/archive/refs/tags/v0.5.0.tar.gz"
 pyioc init mydev            # or: pyioc init mydev --from description.yaml, pyioc init mybox --box
 cd mydev && pip install -e '.[test]' && pytest
 ```

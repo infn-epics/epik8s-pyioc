@@ -35,7 +35,7 @@ import uuid
 
 import yaml
 
-from .. import scaffold, tools
+from .. import procedures, scaffold, tools
 from ..describe import describe
 from ..spec import parse_spec
 
@@ -68,6 +68,8 @@ def read_request(body: dict) -> tuple[dict | str, list[str]]:
                 raise Refused(f"config.yaml is not YAML: {exc}") from exc
         if not isinstance(config, dict):
             raise Refused("config.yaml must be a mapping")
+        if "procedure" in config:
+            raise Refused("This is a procedure: open its description.yaml")
         name = re.sub(r"[^a-z0-9_-]+", "-", str(body.get("name") or "box").lower()).strip("-") or "box"
         found = describe(config, name, str(body.get("about") or ""), str(body.get("devgroup") or ""))
         return found["description"], found["lost"]
@@ -96,10 +98,17 @@ def check(body: dict) -> dict:
                files=project["files"], tests=d["tests"], notes=project["self_check"]["notes"],
                warnings=[REACTIVE] if d["kind"] == "box" and d["mode"] == "reactive" else [],
                normalized=_plain({k: d[k] for k in ("name", "description", "devgroup", "mode", "interval", "parameters",
-                                                    "pvs", "rules", "rule_defaults", "multiple", "image", "version")}))
+                                                    "pvs", "rules", "rule_defaults", "multiple", "image", "version", "requires",
+                                                    "steps", "restore", "safe", "max_minutes") if k in d}))
     if project["kind"] == "device":
         spec = parse_spec(yaml.safe_load(project["files"][f"src/{d['package']}/pyioc.yaml"]))
         out["defaults"] = _plain(tools.ioc_defaults(spec))
+    elif project["kind"] == "procedure":
+        out["entry"], out["plan"] = procedures.entry(d), procedures.plan(d)
+        for p in out["normalized"]["pvs"]:
+            del p["start"]      # NaN for a result: not JSON
+        # the bench runs these three before the scenarios
+        out["tests"] = [{"name": name, "auto": True} for name in procedures.ALWAYS] + d["tests"]
     else:
         module, cls = scaffold._box_module(d)
         out["entry"] = {"name": d["name"], "devgroup": d["devgroup"], "module": module, "className": cls,
@@ -234,8 +243,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("X-Workshop-User") or "-"
 
     def _guide(self) -> None:
-        text = (Path(scaffold.__file__).parent / "docs" / "description.md").read_text(encoding="utf-8")
-        self._json(200, {"text": text, "version": scaffold.PYIOC_VERSION, "iocmng": scaffold.IOCMNG_VERSION,
+        text, procedure = ((Path(scaffold.__file__).parent / "docs" / f"{n}.md").read_text(encoding="utf-8")
+                           for n in ("description", "procedure"))
+        self._json(200, {"text": text, "procedure": procedure, "version": scaffold.PYIOC_VERSION, "iocmng": scaffold.IOCMNG_VERSION,
                          "functions": sorted(scaffold.FUNCTIONS), "benches": self.server.max})
 
     def _act(self) -> None:

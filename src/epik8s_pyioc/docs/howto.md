@@ -8,7 +8,8 @@ epik8s runs three kinds of IOC. Pick by what the IOC does:
 |---|---|---|
 | drives hardware that has an EPICS driver (asyn, StreamDevice, modbus, areaDetector, motor) | an **ibek template** in the infn-epics-ioc image | `template:` + `devtype`, entity models in ibek-support-infn |
 | drives hardware best reached from Python: a vendor library for Python or .NET, a protocol simpler to write in Python | a **device IOC** from `pyioc init`, in its own image (this guide) | `devtype` + `start: pyioc-run`, parameters in values.yaml checked against `pyioc.yaml` |
-| adds logic over PVs that already exist: interlocks, sequences, monitoring, derived values | a **box** from `pyioc init` (section 7), run by iocmng in the shared [epik8s-softioc-mng](https://github.com/infn-epics/epik8s-softioc-mng) image | an entry under `softiocs:`, and the box's `config.yaml` in the beamline repository |
+| does something once when asked, over PVs that already exist: a scan, a measurement, a start-up | a **procedure**: a description with `steps`, see [Procedures](procedure.md), run by iocmng in the same shared image | an entry under `softiocs:` that names a tag of the procedures' repository |
+| adds logic over PVs that already exist: interlocks, monitoring, derived values | a **box** from `pyioc init` (section 7), run by iocmng in the shared [epik8s-softioc-mng](https://github.com/infn-epics/epik8s-softioc-mng) image | an entry under `softiocs:`, and the box's `config.yaml` in the beamline repository |
 
 Both Python shapes come from the same description and run on the same engine, iocmng on
 pythonSoftIOC (Channel Access and PV Access). A device IOC owns a device; a box only reads

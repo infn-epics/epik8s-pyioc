@@ -33,3 +33,18 @@ jobs:
           # --no-deps: epik8s-pyioc is the checkout installed above, not the release tag
           pip install --no-deps -e ci-demo
           cd ci-demo && pytest -q
+      - name: Generated procedure end to end
+        run: |
+          cd "$RUNNER_TEMP"
+          pip install pyepics
+          python - <<'EOF'
+          import re
+          from pathlib import Path
+          import epik8s_pyioc
+          text = (Path(epik8s_pyioc.__file__).parent / "docs" / "procedure.md").read_text()
+          Path("scan.yaml").write_text(re.search(r"```yaml\n(.*?)```", text, re.S)[1])
+          EOF
+          pyioc init quad-scan --from scan.yaml
+          cd quad-scan && pytest -q tests
+      # with iocmng installed, the tests that need it run too
+      - run: pytest -q tests/test_procedures.py
